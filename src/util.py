@@ -54,14 +54,15 @@ def get_arp_table():
 
         return [block for block in reader]
     
-def get_wlan_lease_ip():
+def get_ap_lease_ip(iface='wlan0'):
     '''
-    return list of all connected IP address to wlan0
+    return list of all connected IP address to iface:
+        iface : (string) define interface (ex. wlan0, wlp1s0u1u1....)
     '''
     devicelist = get_arp_table()
     ll = []
     for dict_item in devicelist:
-        if dict_item['Device'] == 'wlan0' and dict_item['Flags'] == '0x2':
+        if dict_item['Device'] == iface and dict_item['Flags'] == '0x2':
             ll.append(dict_item['IP address'])
             
     return ll

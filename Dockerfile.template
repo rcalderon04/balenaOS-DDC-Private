@@ -36,8 +36,13 @@ WORKDIR /usr/src/app
 RUN pip install --upgrade pip setuptools wheel
 #RUN pip install --upgrade git+https://github.com/PyTables/PyTables.git
 
+#RUN pip install --upgrade cython
+
+#ADD requirements.txt .
+#RUN pip install -r requirements.txt
+
 #pyHS100 
-RUN pip install AWSIoTPythonSDK googlemaps sixfab-power-python-api smbus2 crc16 Rpi.GPIO retrying pyserial
+RUN pip install AWSIoTPythonSDK googlemaps sixfab-power-python-api smbus2 crc16 Rpi.GPIO retrying pyserial statistics
 RUN pip install python-kasa --pre
 #python-networkmanager
 
