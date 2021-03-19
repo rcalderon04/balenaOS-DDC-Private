@@ -7,12 +7,11 @@ Created on Tue Nov 24 14:44:21 2020
 
 
 import asyncio
-from kasa import SmartPlug
 from retrying import retry
 import datetime
 from statistics import mean, median
-# import pandas as pd
 
+from kasa import SmartPlug, Auth, Discover
 
 class TPLINK_HSxxx:
     # designed to by used as SINGLE data point query object. SmartPlug library
@@ -23,6 +22,8 @@ class TPLINK_HSxxx:
         self.node_ip_list = node_ip_list
         self.node_info = None
         self.systemGeoLocation = {'location':{'lat':'','lng':''}}
+        self.kasa_auth = Auth(user='rcalderon@intven.com',password='IV-LAB-FOREVER')
+        self.devices = dict()
 
     
     def setNodeList(self,nodelist):
@@ -34,6 +35,39 @@ class TPLINK_HSxxx:
     @retry(wait_fixed=500, stop_max_attempt_number=6)
     def createSmartPlugObj(self,ipAddress):
         return SmartPlug(ipAddress)
+    
+    @retry(wait_fixed=500, stop_max_attempt_number=6)
+    def createTPLinkKLAP(self,ipAddress):
+        return SmartPlug(ipAddress,self.kasa_auth)
+    
+    def dualProtocolCreate(self,ipAddress):
+        plug = []
+        try:
+            plug = self.createSmartPlugOb(ipAddress)
+            asyncio.run(plug.update())
+        except:
+            plug = self.createTPLinkKLAP(ipAddress)
+            asyncio.run(plug.update())
+            
+        return plug
+    
+    async def createTPLINK(self,dev):
+        # append Discoverd SmartDevice object to dictonary, key is IP address
+        self.devices[dev.host] = dev
+
+    def discoverDevices(self):
+        #
+        #print(f"Discovered {dev.alias}")
+        missingIP = list(set(self.node_ip_list).difference(self.devices.keys()))
+        for idx, dev in enumerate(missingIP):
+            
+            # returns dictionary of Discovered plug
+            # key: ip address of PLUG
+            # value: :class:`SmartDevice`-derived objects
+            try:
+                devices = asyncio.run(Discover.discover(target=dev,authentication=self.kasa_auth, on_discovered=self.createTPLINK))
+            except:
+                print(dev + ' undiscoverable')
     
     def setGeoLocation(self,geo):
         '''
@@ -63,8 +97,16 @@ class TPLINK_HSxxx:
         
         return self.__queryHS110(ipAddress,thingName=thingName)
     
-    
-    def __queryHS110(self,ipAddress,thingName=''):
+    def queryHS110_v110(self,plug,thingName=''):
+        '''
+        utilize TPLinkSmartHomeProtocol handler DISCOVER method, used for firmware v1.1.0 and lower
+        :param plug: SmartDevice
+        :rtype: dict
+        :return: dictonary data for querying SmartDevice
+        '''
+        return self.__queryHS110(ipAddress=None,thingName=thingName,smartPlugObj=plug)
+        
+    def __queryHS110(self,ipAddress,thingName='',smartPlugObj=None):
         '''
         output:
         (array of dict): 
@@ -87,9 +129,15 @@ class TPLINK_HSxxx:
         '''
         plugdata = dict()
         try:
-            plug = self.createSmartPlugObj(ipAddress)
             
-            asyncio.run(plug.update())
+            if ipAddress:
+                plug = self.createSmartPlugObj(ipAddress)
+                
+                asyncio.run(plug.update())
+            elif smartPlugObj:
+                plug = smartPlugObj
+            
+            
             stats = asyncio.run(plug.get_emeter_realtime())
             energy_d = asyncio.run(plug.get_emeter_daily())
             energy_m = asyncio.run(plug.get_emeter_monthly())
@@ -145,6 +193,9 @@ class TPLINK_HANLDER():
         # super().__init__(self,node_ip_list=node_ip_list)
         
         
+        # create TPLINK handler object, needed to return data model
+        self.tplink = TPLINK_HSxxx()
+        
             
     def setNodeList(self,nodelist):
         """ set IP node list
@@ -157,16 +208,15 @@ class TPLINK_HANLDER():
     
     def query_all(self,thingName=''):
         
-        for idx, ip in enumerate(self.node_ip_list):
+        
+        self.tplink.setNodeList(self.node_ip_list)
+        self.tplink.discoverDevices()
+        
+        for ip,plug in self.tplink.devices.items():
             
-            # create TPLINK handler object, needed to return data model
-            tplink = TPLINK_HSxxx()
-            tpData = tplink.queryHS110(ip,thingName)
+            tpData = self.tplink.queryHS110_v110(plug,thingName)
             
             # append data based on TPLINK MAC address
-            # if tpData['tags']['mac'] not in self.tp_link_nodes:
-            #     self.tp_link_nodes[tpData['tags']['mac']] = {'dataStream':pd.DataFrame(),
-            #                                                 'lastQuery':tpData}
             if tpData:
                 if tpData['tags']['mac'] not in self.tp_link_nodes:
                     self.tp_link_nodes[tpData['tags']['mac']] = {'dataStream':{k: [] for k in tpData['fields'].keys()},
@@ -174,6 +224,22 @@ class TPLINK_HANLDER():
                 
                     
                 self.__append_stats(tpData)
+            
+        # for idx, ip in enumerate(self.node_ip_list):
+            
+        #     tpData = tplink.queryHS110(ip,thingName)
+            
+            
+        #     # if tpData['tags']['mac'] not in self.tp_link_nodes:
+        #     #     self.tp_link_nodes[tpData['tags']['mac']] = {'dataStream':pd.DataFrame(),
+        #     #                                                 'lastQuery':tpData}
+        #     if tpData:
+        #         if tpData['tags']['mac'] not in self.tp_link_nodes:
+        #             self.tp_link_nodes[tpData['tags']['mac']] = {'dataStream':{k: [] for k in tpData['fields'].keys()},
+        #                                                         'lastQuery':tpData}
+                
+                    
+        #         self.__append_stats(tpData)
     
     
     def delete_stream(self):
