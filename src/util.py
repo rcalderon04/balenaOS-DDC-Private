@@ -9,7 +9,7 @@ import os
 import base64
 import csv
 import googlemaps
-from retrying import retry
+#from retrying import retry
 from time import sleep
 import serial
 

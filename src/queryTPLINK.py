@@ -11,36 +11,32 @@ Created on Mon Oct 14 11:01:36 2019
 from AWSIoTPythonSDK.MQTTLib import AWSIoTMQTTShadowClient, AWSIoTMQTTClient
 import managePowerRPI as powerHat
 import TPLINK_HSxxx
+import tplinkScanner
 import util
 #import cellulariot
 
 import argparse
 import sys
 import datetime
-from time import sleep
-from types import SimpleNamespace
+#from time import sleep
+#from types import SimpleNamespace
 
 from threading import Timer
 
 import logging
 import json
 import copy
-import os
-import csv
+#import os
+#import csv
 
 import csvHandler
 #import pytableHandler
 #pyTable = pytableHandler.pytableHandler(file_path='/data/')
 
-# Balena specific version!!!!!!!!!!!!!!!!!!!
-
-#from balena import Balena
-#balena = Balena()
-#credentials = {'username':'rcalderon@intven.com', 'password':'1Baileydog'}
-#balena.auth.login(**credentials)
-
 #%%
 '''
+Balena specific version!!!!!!!!!!!!!!!!!!!
+
 COMMAND to RUN script on RasberryPi
 
 python3 queryTPLINK.py --endpoint a3ib54rlgcnf7h-ats.iot.us-east-2.amazonaws.com --rootCA ~/Documents/aws-certs/AmazonRootCA1.pem --cert ~/Documents/aws-certs/3e60def801-certificate.pem.crt --key ~/Documents/aws-certs/3e60def801.private.key --thingName NILM_core --clientId nilm
@@ -166,40 +162,50 @@ def fakeQueryAndPublish(MQTT_CLIENT,TPLINK_CLIENT, thingName=''):
     node_ip_list = util.get_ap_lease_ip()
     TPLINK_CLIENT.setNodeList(node_ip_list)
     
-    publishTopic = 'data/nilm/{}'.format(thingName)
+    publishTopic = 'data/ddc/ePlug/{}'.format(thingName)
     data = TPLINK_CLIENT.queryHS110(thingName)
     #mqttPublish(MQTT_CLIENT,data,publishTopic)
     
     
     #thingName = 'rpi-01'
-    publishTopic = 'data/nilm/{}'.format(thingName)
+    publishTopic = 'data/ddc/ePlug/{}'.format(thingName)
     fakeData = copyFakeData(data,thingName)
     #fakeData = copyFakeData(data,thingName,gps='-1.304896, 36.800045')
     mqttPublish(MQTT_CLIENT,fakeData,publishTopic)
 
-def queryTPLINK(TPLINK_CLIENT,thingName=''):
-    # update IP list of connected clients to WiFi hotspot (wlan0)
-    node_ip_list = util.get_ap_lease_ip(iface='wlp1s0u1u1')
-    TPLINK_CLIENT.setNodeList(node_ip_list)
+# def queryTPLINK(TPLINK_CLIENT,thingName=''):
+#     # update IP list of connected clients to WiFi hotspot (wlan0)
+#     node_ip_list = util.get_ap_lease_ip(iface='wlp1s0u1u1')
+#     TPLINK_CLIENT.setNodeList(node_ip_list)
+
+#     TPLINK_CLIENT.query_all(thingName)
     
-    TPLINK_CLIENT.query_all(thingName)
+#     #print('comms: ')
+#     #print(json.dumps(TPLINK_CLIENT.tp_link_nodes))
     
-    print('comms: ')
-    print(json.dumps(TPLINK_CLIENT.tp_link_nodes))
+def queryTPLINK(TPLINK_CLIENT,tpScanner,thingName=''):
+
+    plugs = tpScanner.getDevices()
+    for ip,plug in plugs.items():
+        TPLINK_CLIENT.query(plug,thingName)
+        #TPLINK_CLIENT.query_all(tpScanner.devices,thingName)
+    
+    #print('comms: ')
+    #print(json.dumps(TPLINK_CLIENT.tp_link_nodes))
     
 def aggregateAndPublish(MQTT_CLIENT,TPLINK_CLIENT, thingName=''):
     
     # AWS IoT Topic
-    publishTopic = 'data/nilm/{}'.format(thingName)
+    publishTopic = 'data/ddc/ePlug/{}'.format(thingName)
     
     # aggregate stream data
     TPLINK_CLIENT.aggregate_all()
     
-    
+    plugs = TPLINK_CLIENT.getDevicesData()        
     # iterate through AP Clients
-    for plug in TPLINK_CLIENT.tp_link_nodes.items():
+    for plug in plugs.items():
         # items() creates tuples, index 0 is MAC address, index 1 is data fields
-        print(json.dumps(plug[1]))
+        #print(json.dumps(plug[1]))
         
         # append device name onto topic
         localTopic = publishTopic + '/{}'.format(plug[1]['agg']['tags']['plugName'])
@@ -229,7 +235,7 @@ def publishTPLINK(MQTT_CLIENT,TPLINK_CLIENT, thingName=''):
     TPLINK_CLIENT.setNodeList(node_ip_list)
     
     # AWS IoT Topic
-    publishTopic = 'data/nilm/{}'.format(thingName)
+    publishTopic = 'data/ddc/ePlug/{}'.format(thingName)
 
     # query TPLINK sensor values
     data = TPLINK_CLIENT.queryHS110(thingName)
@@ -258,7 +264,7 @@ def publishPowerManagement(MQTT_CLIENT,thingName='',printValues=False):
     thingName - [String] Access Point IoT Name, should be configured to same as AWS IoT Thing
     printValues - [bool] logical flag for verbose printing, useful when debugging
     '''
-    publishTopic = 'data/nilm/{}/pms'.format(thingName)
+    publishTopic = 'data/ddc/pms/{}'.format(thingName)
     
     pmsValues = powerHat.read_all_sensors(printValues)
     toSend = dict()
@@ -356,10 +362,15 @@ def mainloop(args):
     #                   TPLINK_CLIENT=tpClient,
     #                   thingName=args.thingName)
     
+    
+    # create tpScanner object, handles authentication and connection within network
+    tpScanner = tplinkScanner.tplinkScanner(util.get_ap_lease_ip,iface='wlp1s0u1u1',connection_timeout=3)
+    
     # timer handles QUERY of TPLINK clients
     tpLinkTimer = RepeatedTimer(args.tp_query_interval,
                       queryTPLINK,
                       TPLINK_CLIENT=tpClient,
+                      tpScanner = tpScanner,
                       thingName=args.thingName)
     
     
@@ -379,11 +390,13 @@ def mainloop(args):
         tpLinkTimer.start()
         aggPublishTimer.start()
         pmsTimer.start()
+        tpScanner.start()
     except (KeyboardInterrupt, SystemExit):
         print("Goodbye!")
         tpLinkTimer.stop()
         aggPublishTimer.start()
         pmsTimer.stop()
+        tpScanner.stop()
         
         sys.exit(0)
 
