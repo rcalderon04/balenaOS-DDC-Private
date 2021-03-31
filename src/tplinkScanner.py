@@ -33,7 +33,7 @@ class tplinkScanner(threading.Thread):
             int
                 timeout (seconds) given to ping TPLINK plug on network
         '''
-        # ip_list_callback returns LIST of strings, IP address to query 
+
         threading.Thread.__init__(self)
         
         if (type(ip_list_callback) is list or callable(ip_list_callback)):
@@ -62,41 +62,53 @@ class tplinkScanner(threading.Thread):
         
         # threading STOP flag
         self._stop_event = threading.Event()
+        
 
     def run(self):
         # reset threading flag
         self._stop_event.clear()
+
         
         while True:
 
             # check for threading flag
             if self._stop_event.is_set():
-                return
+                break
+                #return
             
             if callable(self.ip_list_callback):
                 node_ip_list = self.ip_list_callback(self.iface)
             else:
                 node_ip_list = self.ip_list_callback
                 
-            self.devices = dict()
-            
+            # self.devices = dict()
+            #ip_list_to_plug = list(set(node_ip_list).difference(self.devices.keys()))
             for idx, dev in enumerate(node_ip_list):
-                self.discoverDevices(dev,self.connection_timeout)
-                
-            self.__devices = self.devices
+                try:
+                    # returns dictionary of Discovered plug
+                    # key: ip address of PLUG
+                    # value: :class:`SmartDevice`-derived objects
+                    
+                    #t = asyncio.run(Discover.discover(target=dev,authentication=self.kasa_auth,timeout=self.connection_timeout))
+                    asyncio.run(self.discoverDevices(dev,self.connection_timeout))
+                        
+                except:
+                    print(dev + ' undiscoverable')
+                        
+                            
+            # self.__devices = self.devices
             
-            # missingIP = list(set(node_ip_list).difference(self.devices.keys()))
-            # print('missingIP: {}'.format(missingIP))
-
-            # sleep thread (seconds)
-            sleep(10)
-
+            # remove DEVICES if not listed in node_ip_list (active ip connection)
+            missingIP = list(set(self.devices.keys()).difference(node_ip_list))
+            for ip in missingIP:
+                self.devices.pop(ip,None)
+                
     
     async def createTPLINK(self,dev):
         # append Discoverd SmartDevice object to dictonary, key is IP address
         self.devices[dev.host] = dev
 
-    def discoverDevices(self,dev,timeout=3):
+    async def discoverDevices(self,dev,timeout=3):
         '''
         Primary function to discover and setup TPLINK devices based on IP address
         '''
@@ -104,11 +116,11 @@ class tplinkScanner(threading.Thread):
             # returns dictionary of Discovered plug
             # key: ip address of PLUG
             # value: :class:`SmartDevice`-derived objects
-            asyncio.run(Discover.discover(target=dev,authentication=self.kasa_auth, on_discovered=self.createTPLINK,timeout=timeout))
-            # if not (asyncio.run(Discover.discover(target=dev,authentication=self.kasa_auth, on_discovered=self.createTPLINK,timeout=timeout))):
+            #asyncio.run(Discover.discover(target=dev,authentication=self.kasa_auth, on_discovered=self.createTPLINK,timeout=timeout))
+            if not (await Discover.discover(target=dev,authentication=self.kasa_auth, on_discovered=self.createTPLINK,timeout=timeout)):
             #     # remove `SmartDevice` from device DICT to prevent queries
             #     # does not raise KeyError
-            #     self.devices.pop(dev,None)
+                self.devices.pop(dev,None)
                 
         except:
             print(dev + ' undiscoverable')
@@ -126,7 +138,8 @@ class tplinkScanner(threading.Thread):
             }
 
         '''
-        return copy.deepcopy(self.__devices)
+        return copy.copy(self.devices)
+        #return copy.deepcopy(self.devices)
         
     def stopped(self):
         return self._stop_event.isSet()

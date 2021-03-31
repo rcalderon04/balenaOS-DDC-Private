@@ -16,7 +16,7 @@ import serial
 
 # google maps API
 gmaps = googlemaps.Client(key='AIzaSyAPu7OH5dgKkEzPhvhr4FsYnlOXLH69x-E')
-systemGeoLocation = []
+systemGeoLocation = {'location':{'lat':None,'lng':None}}
 
 def get_balenaOS_env_var(key_list):
     '''

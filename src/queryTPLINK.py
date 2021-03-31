@@ -18,7 +18,7 @@ import util
 import argparse
 import sys
 import datetime
-#from time import sleep
+from time import sleep
 #from types import SimpleNamespace
 
 from threading import Timer
@@ -185,10 +185,17 @@ def fakeQueryAndPublish(MQTT_CLIENT,TPLINK_CLIENT, thingName=''):
     
 def queryTPLINK(TPLINK_CLIENT,tpScanner,thingName=''):
 
-    plugs = tpScanner.getDevices()
-    for ip,plug in plugs.items():
-        TPLINK_CLIENT.query(plug,thingName)
-        #TPLINK_CLIENT.query_all(tpScanner.devices,thingName)
+    tp_ip = util.get_ap_lease_ip(iface='wlp1s0u1u1')
+    for plug in tp_ip:
+         
+        TPLINK_CLIENT.query_ip(ip=plug,thingName=thingName)
+    
+
+    # plugs = tpScanner.getDevices()
+    # for ip,plug in plugs.items():
+    #     TPLINK_CLIENT.query(plug,thingName)
+    
+        # TPLINK_CLIENT.query_all(tpScanner.devices,thingName)
     
     #print('comms: ')
     #print(json.dumps(TPLINK_CLIENT.tp_link_nodes))
@@ -270,9 +277,9 @@ def publishPowerManagement(MQTT_CLIENT,thingName='',printValues=False):
     toSend = dict()
     toSend['measurement'] = 'PMS'
     toSend['tags'] = { 
-            'thingName' : thingName,
-            'gps' : str(util.systemGeoLocation['location']['lat']) + ', ' + str(util.systemGeoLocation['location']['lng'])
-            }
+            'thingName' : thingName}
+            #'gps' : str(util.systemGeoLocation['location']['lat']) + ', ' + str(util.systemGeoLocation['location']['lng'])
+            
     
     toSend['fields'] = pmsValues
     toSend['time'] = datetime.datetime.now(datetime.timezone.utc).isoformat(sep=' ')
@@ -302,7 +309,11 @@ def mqttPublish(MQTT_CLIENT,data,publishTopic='',printDebug=False):
         if printDebug:
             print('mqtt publish error: {0}'.format(json.dumps(data)))
 
-
+def updateGPSLocation(TPLINK_CLIENT):
+    systemGeoLocation= util.geoLocate()
+    TPLINK_CLIENT.setGeoLocation(systemGeoLocation)
+    
+    
 def mainloop(args):
     
     configureLogging()
@@ -331,14 +342,16 @@ def mainloop(args):
 
     # create AWS IOT client
     myAWSIoTMQTTClient.connect()	
-    
-    util.geoLocate()
-    
+        
     # create TPLINK object client
     # tpClient = TPLINK_HSxxx.TPLINK_HSxxx()
     # tpClient.setGeoLocation(util.systemGeoLocation)
+    #tpClient.systemGeoLocation = util.systemGeoLocation
     tpClient = TPLINK_HSxxx.TPLINK_HANLDER()
-    tpClient.systemGeoLocation = util.systemGeoLocation
+    
+    updateGPSLocation(tpClient)
+
+
     
     # set ENV variables from BalenaCloud
     powerHat.config_rpi_power()
@@ -363,8 +376,12 @@ def mainloop(args):
     #                   thingName=args.thingName)
     
     
-    # create tpScanner object, handles authentication and connection within network
+    # create tpScanner object, handles authentication and connection within network, creates its own thread
     tpScanner = tplinkScanner.tplinkScanner(util.get_ap_lease_ip,iface='wlp1s0u1u1',connection_timeout=3)
+    
+    gpsUpdateTimer = RepeatedTimer(43200, 
+                                   updateGPSLocation, 
+                                   TPLINK_CLIENT=tpClient)
     
     # timer handles QUERY of TPLINK clients
     tpLinkTimer = RepeatedTimer(args.tp_query_interval,
@@ -386,17 +403,21 @@ def mainloop(args):
                       publishPowerManagement,
                       MQTT_CLIENT=myAWSIoTMQTTClient,
                       thingName=args.thingName)
+    
     try:
+        gpsUpdateTimer.start()
         tpLinkTimer.start()
         aggPublishTimer.start()
         pmsTimer.start()
-        tpScanner.start()
+        # tpScanner.start()
+        
     except (KeyboardInterrupt, SystemExit):
         print("Goodbye!")
+        gpsUpdateTimer.stop()
         tpLinkTimer.stop()
-        aggPublishTimer.start()
+        aggPublishTimer.stop()
         pmsTimer.stop()
-        tpScanner.stop()
+        # tpScanner.stop()
         
         sys.exit(0)
 

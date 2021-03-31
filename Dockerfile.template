@@ -1,13 +1,7 @@
 # base-image for python on any machine using a template variable,
 # see more about dockerfile templates here: https://www.balena.io/docs/learn/develop/dockerfile/
-#FROM balenalib/%%BALENA_MACHINE_NAME%%-python:3-stretch-build
-#FROM balenalib/raspberrypi4-64-debian-python:3.7.7-buster-build-20200502
-#FROM balenalib/raspberrypi4-64-debian-python:3.6.10-buster-build
-#FROM balenalib/raspberrypi4-64-debian-python:3
-#FROM python:3
 
 FROM balenalib/raspberrypi3-debian-python:3.8.3-buster-build
-#FROM balenalib/raspberrypi3-debian-python:3.7-buster-build
 # Sixfab-power python api uses vcgencmd to read RPI temperature. This is not available on BalenaOS 64bit versions. Instead we can run 32-bit
 #FROM balenalib/%%BALENA_MACHINE_NAME%%-python:3.8.3-buster-build
 
@@ -15,7 +9,6 @@ FROM balenalib/raspberrypi3-debian-python:3.8.3-buster-build
 # for instance if you need git, just uncomment the line below.
 # RUN install_packages git
 
-#RUN apt-get install apt-utils
 RUN apt-get update && apt-get upgrade
 RUN install_packages dnsmasq wireless-tools wget network-manager 
 
@@ -24,36 +17,25 @@ RUN apt-get clean && apt-get update && apt-get install -yq \
     && \
     apt-get clean && rm -rf /var/lib/apt/lists/*
 
-#RUN apt-get install build-essential libssl-dev libffi-dev python3-dev cargo
-
-#RUN apt-get install python3.6 wget pip
-
 # Set our working directory
 WORKDIR /usr/src/app
 
-# Copy requirements.txt first for better cache on later pushes
-#COPY requirements.txt requirements.txt
-
 # pip install python deps from requirements.txt on the resin.io build server
-#RUN pip install -r requirements.txt
 RUN pip install --upgrade pip 
 RUN pip install wheel
-#setuptools wheel
-#RUN pip install --upgrade git+https://github.com/PyTables/PyTables.git
 
-#RUN pip install --upgrade cython
-
-#ADD requirements.txt .
-#RUN pip install -r requirements.txt
-
+# necessary to install CRYPTOGRAPHY
 ENV CRYPTOGRAPHY_DONT_BUILD_RUST=1
 
+ADD requirements.txt .
+RUN pip install -r requirements.txt
+
 #pyHS100 
-RUN pip install cryptography
-RUN pip install AWSIoTPythonSDK googlemaps sixfab-power-python-api smbus2 crc16 Rpi.GPIO retrying pyserial statistics
+
+#RUN pip install cryptography
+#RUN pip install AWSIoTPythonSDK googlemaps sixfab-power-python-api smbus2 crc16 Rpi.GPIO retrying pyserial statistics
 #RUN pip install python-kasa --pre
-RUN pip install git+https://github.com/SimonWilkinson/python-kasa.git
-#python-networkmanager
+#RUN pip install git+https://github.com/SimonWilkinson/python-kasa.git
 
 # This will copy all files in our root to the working  directory in the container
 COPY . ./
@@ -61,14 +43,13 @@ COPY . ./
 # Enable udevd so that plugged dynamic hardware devices show up in our container.
 ENV UDEV=1
 
-#ADD start.sh /
-#RUN chmod +x /start.sh
+# start script
+CMD python src/queryTPLINK.py
 
-#CMD ["/start.sh"]
 
 # main.py will run when container starts up on the device
 # modprobe i2c-dev allows I2C operation
 
 #CMD modprobe i2c-dev && /bin/bash 
-CMD python src/queryTPLINK.py
+
 #CMD /bin/bash

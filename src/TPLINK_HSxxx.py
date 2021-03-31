@@ -21,6 +21,7 @@ from statistics import mean, median
 import copy
 from kasa import SmartPlug, Auth, Discover
 
+
 class TPLINK_HSxxx:
     # designed to by used as SINGLE data point query object. SmartPlug library
     # requires IP address to be known but that can change.
@@ -87,26 +88,6 @@ class TPLINK_HSxxx:
                 
                 print(dev + ' undiscoverable')
         
-        # for idx, dev in enumerate(self.node_ip_list):   
-        #     try:
-        #         devices = asyncio.run(Discover.discover(target=dev,authentication=self.kasa_auth, on_discovered=self.createTPLINK))
-        #         #await Discover.discover(target=dev,authentication=self.kasa_auth, on_discovered=self.createTPLINK)
-        #     except:
-        #         print(dev + ' undiscoverable')
-                
-    #     for idx, dev in enumerate(self.node_ip_list):    
-    #         await self.__discover(dev)
-    
-    # async def __discover(self,device_ip):
-    #     try:
-    #         devices = await asyncio.run(Discover.discover(target=device_ip,authentication=self.kasa_auth, on_discovered=self.createTPLINK))
-        
-    #     except:
-    #         devices = await asyncio.run(Discover.discover(target=device_ip, on_discovered=self.createTPLINK))
-        
-    #     finally:
-    #         print(device_ip + ' undiscoverable')
-        
     
     def setGeoLocation(self,geo):
         '''
@@ -134,7 +115,7 @@ class TPLINK_HSxxx:
     
     def queryHS110(self,ipAddress,thingName=''):
         
-        return self.__queryHS110(ipAddress,thingName=thingName)
+        return asyncio.run(self.__queryHS110(ipAddress,thingName=thingName))
     
     def queryHS110_v110(self,plug,thingName=''):
         '''
@@ -143,9 +124,9 @@ class TPLINK_HSxxx:
         :rtype: dict
         :return: dictonary data for querying SmartDevice
         '''
-        return self.__queryHS110(ipAddress=None,thingName=thingName,smartPlugObj=plug)
+        return asyncio.run(self.__queryHS110(ipAddress=None,thingName=thingName,smartPlugObj=plug))
         
-    def __queryHS110(self,ipAddress,thingName='',smartPlugObj=None):
+    async def __queryHS110(self,ipAddress,thingName='',smartPlugObj=None):
         '''
         output:
         (array of dict): 
@@ -172,17 +153,20 @@ class TPLINK_HSxxx:
             if ipAddress:
                 plug = self.createSmartPlugObj(ipAddress)
                 
-                asyncio.run(plug.update())
+                await plug.update()
+                # asyncio.run(plug.update())
                 
                 
             elif smartPlugObj:
                 plug = smartPlugObj
                 #ipAddress = plug['host']
             
-            
-            stats = asyncio.run(plug.get_emeter_realtime())
-            energy_d = asyncio.run(plug.get_emeter_daily())
-            energy_m = asyncio.run(plug.get_emeter_monthly())
+            stats = await plug.get_emeter_realtime()
+            energy_d = await plug.get_emeter_daily()
+            energy_m = await plug.get_emeter_monthly()
+            # stats = asyncio.run(plug.get_emeter_realtime())
+            # energy_d = asyncio.run(plug.get_emeter_daily())
+            # energy_m = asyncio.run(plug.get_emeter_monthly())
             
             sysinfo = plug.sys_info
     #            hw_info = plug.hw_info
@@ -202,11 +186,11 @@ class TPLINK_HSxxx:
                     'thingName' : thingName,
                     'mac' : sysinfo['mac'],
                     'rssi': sysinfo['rssi'],
-                    'state': sysinfo['relay_state'],
+                    'state': sysinfo['relay_state']}
                    # 'latitude' : str(sysinfo['latitude']),
                     #'longitude' : str(sysinfo['longitude']),
-                    'gps' : str(self.systemGeoLocation['location']['lat']) + ', ' + str(self.systemGeoLocation['location']['lng'])
-                    }
+                    # 'gps' : str(self.systemGeoLocation['location']['lat']) + ', ' + str(self.systemGeoLocation['location']['lng'])
+                    # }
             
             plugdata['fields'] = stats
             # human-readable timestamp with timezone UTC
@@ -214,8 +198,9 @@ class TPLINK_HSxxx:
             # UTC Epoch in milliseconds for database ingestion
             plugdata['ts'] = int(datetime.datetime.now(datetime.timezone.utc).timestamp()*1000)
                         
-        except:
-            print('communication error :SmartPlug Oject: {}'.format(ipAddress))
+        except Exception as e:
+            print(e)
+            #print('communication error :SmartPlug Oject: {}'.format(ipAddress))
         
         return plugdata
         
@@ -240,7 +225,18 @@ class TPLINK_HANLDER():
         # create TPLINK handler object, needed to return data model
         self.tplink = TPLINK_HSxxx()
         
+    def setGeoLocation(self,geo):
+        '''
+        use external geo location services
+        '''
+        try:
+            self.tplink.systemGeoLocation = geo
             
+        except:
+            self.tplink.systemGeoLocation = None
+        
+        return self.tplink.systemGeoLocation
+    
     def setNodeList(self,nodelist):
         """ 
         set IP node list
@@ -359,12 +355,14 @@ class TPLINK_HANLDER():
         '''
                 
         
-        tpData = self.tplink.queryHS110_v110(plug,thingName)
         
-        # print('{}: {}'.format(plug.host,tpData))
-        # append data based on TPLINK MAC address
 
         try:
+            tpData = self.tplink.queryHS110_v110(plug,thingName)
+        
+            # print('{}: {}'.format(plug.host,tpData))
+            # append data based on TPLINK MAC address
+        
             if tpData['tags']['mac'] not in self.tp_link_nodes:
                 self.tp_link_nodes[tpData['tags']['mac']] = {'dataStream':{k: [] for k in tpData['fields'].keys()},
                                                             'lastQuery':tpData}
@@ -374,7 +372,49 @@ class TPLINK_HANLDER():
         except:
             print("Failed to query: {}".format(plug.host))
             #print("plug: {}".format(plug.mac))
+    
+    def query_ip(self,ip,thingName=''):
+        '''
+        Query ALL TPLINK devices, device list is from self.node_ip_list
+        use setNodeList() prior to this function
+        data fields are concatenated in a list for later aggregation. Data structure
+        is stored via MAC address for each device
+            {MAC:
+                 dataStream: {
+                     voltage_mv: [3,5,...],
+                     current_ma: [5,34,3,...],
+                     power_mw: [3,4,...]},
+                 lastQuery: {
+                     voltage_mv: 1,
+                     current_ma: 3,
+                     power_mw: 4}}
+        
+        :param thingName: defines IoT name, used to identify gateway
+        :param type: String
+        :rtype: None
+        :return: None
+        '''
                 
+        
+        
+
+        try:
+            tpData = self.tplink.queryHS110(ip,thingName)
+        
+            # print('{}: {}'.format(plug.host,tpData))
+            # append data based on TPLINK MAC address
+        
+            if tpData['tags']['mac'] not in self.tp_link_nodes:
+                self.tp_link_nodes[tpData['tags']['mac']] = {'dataStream':{k: [] for k in tpData['fields'].keys()},
+                                                            'lastQuery':tpData}
+            
+                
+            self.__append_stats(tpData)
+        except:
+            print("Failed to query: {}".format(ip))
+            #print("plug: {}".format(plug.mac))
+            
+    
     def delete_stream(self):
         '''
         erase client node data. Should be done after aggregation and publish
