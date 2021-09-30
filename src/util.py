@@ -9,14 +9,14 @@ import os
 import base64
 import csv
 import googlemaps
-from retrying import retry
+#from retrying import retry
 from time import sleep
 import serial
 
 
 # google maps API
 gmaps = googlemaps.Client(key='AIzaSyAPu7OH5dgKkEzPhvhr4FsYnlOXLH69x-E')
-systemGeoLocation = []
+systemGeoLocation = {'location':{'lat':None,'lng':None}}
 
 def get_balenaOS_env_var(key_list):
     '''
@@ -54,14 +54,15 @@ def get_arp_table():
 
         return [block for block in reader]
     
-def get_wlan_lease_ip():
+def get_ap_lease_ip(iface='wlan0'):
     '''
-    return list of all connected IP address to wlan0
+    return list of all connected IP address to iface:
+        iface : (string) define interface (ex. wlan0, wlp1s0u1u1....)
     '''
     devicelist = get_arp_table()
     ll = []
     for dict_item in devicelist:
-        if dict_item['Device'] == 'wlan0' and dict_item['Flags'] == '0x2':
+        if dict_item['Device'] == iface and dict_item['Flags'] == '0x2':
             ll.append(dict_item['IP address'])
             
     return ll

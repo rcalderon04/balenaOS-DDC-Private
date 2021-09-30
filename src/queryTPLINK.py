@@ -11,6 +11,7 @@ Created on Mon Oct 14 11:01:36 2019
 from AWSIoTPythonSDK.MQTTLib import AWSIoTMQTTShadowClient, AWSIoTMQTTClient
 import managePowerRPI as powerHat
 import TPLINK_HSxxx
+import tplinkScanner
 import util
 #import cellulariot
 
@@ -18,29 +19,24 @@ import argparse
 import sys
 import datetime
 from time import sleep
-from types import SimpleNamespace
+#from types import SimpleNamespace
 
 from threading import Timer
 
 import logging
 import json
 import copy
-import os
-import csv
+#import os
+#import csv
 
 import csvHandler
 #import pytableHandler
 #pyTable = pytableHandler.pytableHandler(file_path='/data/')
 
-# Balena specific version!!!!!!!!!!!!!!!!!!!
-
-#from balena import Balena
-#balena = Balena()
-#credentials = {'username':'rcalderon@intven.com', 'password':'1Baileydog'}
-#balena.auth.login(**credentials)
-
 #%%
 '''
+Balena specific version!!!!!!!!!!!!!!!!!!!
+
 COMMAND to RUN script on RasberryPi
 
 python3 queryTPLINK.py --endpoint a3ib54rlgcnf7h-ats.iot.us-east-2.amazonaws.com --rootCA ~/Documents/aws-certs/AmazonRootCA1.pem --cert ~/Documents/aws-certs/3e60def801-certificate.pem.crt --key ~/Documents/aws-certs/3e60def801.private.key --thingName NILM_core --clientId nilm
@@ -163,20 +159,74 @@ def copyFakeData(jsonArray,thingName,gps=None):
 def fakeQueryAndPublish(MQTT_CLIENT,TPLINK_CLIENT, thingName=''):
     
     # update IP list of connected clients to WiFi hotspot (wlan0)
-    node_ip_list = util.get_wlan_lease_ip()
+    node_ip_list = util.get_ap_lease_ip()
     TPLINK_CLIENT.setNodeList(node_ip_list)
     
-    publishTopic = 'data/nilm/{}'.format(thingName)
+    publishTopic = 'data/ddc/ePlug/{}'.format(thingName)
     data = TPLINK_CLIENT.queryHS110(thingName)
     #mqttPublish(MQTT_CLIENT,data,publishTopic)
     
     
     #thingName = 'rpi-01'
-    publishTopic = 'data/nilm/{}'.format(thingName)
+    publishTopic = 'data/ddc/ePlug/{}'.format(thingName)
     fakeData = copyFakeData(data,thingName)
     #fakeData = copyFakeData(data,thingName,gps='-1.304896, 36.800045')
     mqttPublish(MQTT_CLIENT,fakeData,publishTopic)
 
+# def queryTPLINK(TPLINK_CLIENT,thingName=''):
+#     # update IP list of connected clients to WiFi hotspot (wlan0)
+#     node_ip_list = util.get_ap_lease_ip(iface='wlp1s0u1u1')
+#     TPLINK_CLIENT.setNodeList(node_ip_list)
+
+#     TPLINK_CLIENT.query_all(thingName)
+    
+#     #print('comms: ')
+#     #print(json.dumps(TPLINK_CLIENT.tp_link_nodes))
+    
+def queryTPLINK(TPLINK_CLIENT,tpScanner,thingName=''):
+
+    tp_ip = util.get_ap_lease_ip(iface='wlp1s0u1u1')
+    for plug in tp_ip:
+         
+        TPLINK_CLIENT.query_ip(ip=plug,thingName=thingName)
+    
+
+    # plugs = tpScanner.getDevices()
+    # for ip,plug in plugs.items():
+    #     TPLINK_CLIENT.query(plug,thingName)
+    
+        # TPLINK_CLIENT.query_all(tpScanner.devices,thingName)
+    
+    #print('comms: ')
+    #print(json.dumps(TPLINK_CLIENT.tp_link_nodes))
+    
+def aggregateAndPublish(MQTT_CLIENT,TPLINK_CLIENT, thingName=''):
+    
+    # AWS IoT Topic
+    publishTopic = 'data/ddc/ePlug/{}'.format(thingName)
+    
+    # aggregate stream data
+    TPLINK_CLIENT.aggregate_all()
+    
+    plugs = TPLINK_CLIENT.getDevicesData()        
+    # iterate through AP Clients
+    for plug in plugs.items():
+        # items() creates tuples, index 0 is MAC address, index 1 is data fields
+        #print(json.dumps(plug[1]))
+        
+        # append device name onto topic
+        localTopic = publishTopic + '/{}'.format(plug[1]['agg']['tags']['plugName'])
+        
+        #send to AWS IOT
+        mqttPublish(MQTT_CLIENT,plug[1]['agg'],localTopic)
+
+        # append data to h5 file
+        csvHandler.append_dict_as_row('/data/ePlug.csv',plug[1]['agg'])
+        
+    # delete stream data
+    TPLINK_CLIENT.delete_stream()
+    
+    
 
 def publishTPLINK(MQTT_CLIENT,TPLINK_CLIENT, thingName=''):
     '''
@@ -188,11 +238,11 @@ def publishTPLINK(MQTT_CLIENT,TPLINK_CLIENT, thingName=''):
     '''
 
     # update IP list of connected clients to WiFi hotspot (wlan0)
-    node_ip_list = util.get_wlan_lease_ip()
+    node_ip_list = util.get_ap_lease_ip(iface='wlp1s0u1u1')
     TPLINK_CLIENT.setNodeList(node_ip_list)
     
     # AWS IoT Topic
-    publishTopic = 'data/nilm/{}'.format(thingName)
+    publishTopic = 'data/ddc/ePlug/{}'.format(thingName)
 
     # query TPLINK sensor values
     data = TPLINK_CLIENT.queryHS110(thingName)
@@ -207,7 +257,7 @@ def publishTPLINK(MQTT_CLIENT,TPLINK_CLIENT, thingName=''):
 
         # append data to h5 file
         csvHandler.append_dict_as_row('/data/ePlug.csv',plug)
-
+    
     # query GPS
     #util.getGPS()
 
@@ -221,15 +271,15 @@ def publishPowerManagement(MQTT_CLIENT,thingName='',printValues=False):
     thingName - [String] Access Point IoT Name, should be configured to same as AWS IoT Thing
     printValues - [bool] logical flag for verbose printing, useful when debugging
     '''
-    publishTopic = 'data/nilm/{}/pms'.format(thingName)
+    publishTopic = 'data/ddc/pms/{}'.format(thingName)
     
     pmsValues = powerHat.read_all_sensors(printValues)
     toSend = dict()
     toSend['measurement'] = 'PMS'
     toSend['tags'] = { 
-            'thingName' : thingName,
-            'gps' : str(util.systemGeoLocation['location']['lat']) + ', ' + str(util.systemGeoLocation['location']['lng'])
-            }
+            'thingName' : thingName}
+            #'gps' : str(util.systemGeoLocation['location']['lat']) + ', ' + str(util.systemGeoLocation['location']['lng'])
+            
     
     toSend['fields'] = pmsValues
     toSend['time'] = datetime.datetime.now(datetime.timezone.utc).isoformat(sep=' ')
@@ -259,7 +309,11 @@ def mqttPublish(MQTT_CLIENT,data,publishTopic='',printDebug=False):
         if printDebug:
             print('mqtt publish error: {0}'.format(json.dumps(data)))
 
-
+def updateGPSLocation(TPLINK_CLIENT):
+    systemGeoLocation= util.geoLocate()
+    TPLINK_CLIENT.setGeoLocation(systemGeoLocation)
+    
+    
 def mainloop(args):
     
     configureLogging()
@@ -288,12 +342,16 @@ def mainloop(args):
 
     # create AWS IOT client
     myAWSIoTMQTTClient.connect()	
-    
-    util.geoLocate()
-    
+        
     # create TPLINK object client
-    tpClient = TPLINK_HSxxx.TPLINK_HSxxx()
-    tpClient.setGeoLocation(util.systemGeoLocation)
+    # tpClient = TPLINK_HSxxx.TPLINK_HSxxx()
+    # tpClient.setGeoLocation(util.systemGeoLocation)
+    #tpClient.systemGeoLocation = util.systemGeoLocation
+    tpClient = TPLINK_HSxxx.TPLINK_HANLDER()
+    
+    updateGPSLocation(tpClient)
+
+
     
     # set ENV variables from BalenaCloud
     powerHat.config_rpi_power()
@@ -310,24 +368,56 @@ def mainloop(args):
 
     #    sleep(10)
 
+    # timer handles QUERY of TPLINK clients
+    # tpLinkTimer = RepeatedTimer(args.tp_query_interval,
+    #                   publishTPLINK,
+    #                   MQTT_CLIENT=myAWSIoTMQTTClient,
+    #                   TPLINK_CLIENT=tpClient,
+    #                   thingName=args.thingName)
     
+    
+    # create tpScanner object, handles authentication and connection within network, creates its own thread
+    tpScanner = tplinkScanner.tplinkScanner(util.get_ap_lease_ip,iface='wlp1s0u1u1',connection_timeout=3)
+    
+    gpsUpdateTimer = RepeatedTimer(43200, 
+                                   updateGPSLocation, 
+                                   TPLINK_CLIENT=tpClient)
+    
+    # timer handles QUERY of TPLINK clients
     tpLinkTimer = RepeatedTimer(args.tp_query_interval,
-                      publishTPLINK,
+                      queryTPLINK,
+                      TPLINK_CLIENT=tpClient,
+                      tpScanner = tpScanner,
+                      thingName=args.thingName)
+    
+    
+    # timer handles AGGREGATE and PUBLISH data 
+    aggPublishTimer = RepeatedTimer(args.tp_publish_interval,
+                      aggregateAndPublish,
                       MQTT_CLIENT=myAWSIoTMQTTClient,
                       TPLINK_CLIENT=tpClient,
                       thingName=args.thingName)
     
+    # timer handles PMS PUBLISH data
     pmsTimer = RepeatedTimer(args.pms_query_interval,
                       publishPowerManagement,
                       MQTT_CLIENT=myAWSIoTMQTTClient,
                       thingName=args.thingName)
+    
     try:
+        gpsUpdateTimer.start()
         tpLinkTimer.start()
+        aggPublishTimer.start()
         pmsTimer.start()
+        # tpScanner.start()
+        
     except (KeyboardInterrupt, SystemExit):
         print("Goodbye!")
+        gpsUpdateTimer.stop()
         tpLinkTimer.stop()
+        aggPublishTimer.stop()
         pmsTimer.stop()
+        # tpScanner.stop()
         
         sys.exit(0)
 
@@ -360,7 +450,7 @@ if __name__ == "__main__":
 #        print(i)
     
     # known balena device variables, set on balenaCloud dashboard
-    balena_env_var = util.get_balenaOS_env_var(["AWS_ENDPOINT","AWS_PORT","AWS_THING_NAME","TPLINK_QUERY_INTERVAL_S","PMS_QUERY_INTERVAL_S"])
+    balena_env_var = util.get_balenaOS_env_var(["AWS_ENDPOINT","AWS_PORT","AWS_THING_NAME","TPLINK_QUERY_INTERVAL_S","PMS_QUERY_INTERVAL_S","TPLINK_PUBLISH_INTERVAL_S"])
     # Save credential files to local flash, only certs required for AWS IOT
     util.set_cred("AWS_ROOT_CERT","root-CA.crt")
     util.set_cred("AWS_THING_CERT","thing.cert.pem")
@@ -377,7 +467,8 @@ if __name__ == "__main__":
     args.certificatePath = certRootPath+"thing.cert.pem"
     args.privateKeyPath = certRootPath+"thing.private.key"
     
-    args.tp_query_interval = int(balena_env_var['TPLINK_QUERY_INTERVAL_S']) or 60
+    args.tp_query_interval = int(balena_env_var['TPLINK_QUERY_INTERVAL_S']) or 5
+    args.tp_publish_interval = int(balena_env_var['TPLINK_PUBLISH_INTERVAL_S']) or 60
     args.pms_query_interval = int(balena_env_var['PMS_QUERY_INTERVAL_S']) or 300
     
 #    aws_endpoint = os.getenv("AWS_ENDPOINT", "data.iot.us-east-1.amazonaws.com")
